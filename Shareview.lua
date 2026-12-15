@@ -8,10 +8,10 @@
 --
 
 WebBanking{
-  version     = 1.06,
+  version     = 1.07,
   url         = "https://portfolio.shareview.co.uk",
   services    = {"Shareview"},
-  description = "Equiniti Shareview Portfolio - Direct Login (Username + Password + DOB + MFA)"
+  description = "Equiniti Shareview Portfolio - Login, MFA, Dokumente"
 }
 
 local CONSTANTS = {
@@ -20,6 +20,10 @@ local CONSTANTS = {
   baseUrl     = "https://portfolio.shareview.co.uk",
   loginUrl    = "https://portfolio.shareview.co.uk/7/Portfolio/default/en/anonymous/Pages/Login.aspx",
   holdingsUrl = "https://portfolio.shareview.co.uk/7/portfolio/default/en/Active/Pages/holdingssummary.aspx",
+  statementsUrl = "https://portfolio.shareview.co.uk/7/Portfolio/default/en/active/Pages/ShareStatements.aspx",
+  statementPdfPath = "/7/Portfolio/default/en/active/Pages/ViewPDFdocuments.aspx",
+  statementsHistoryStart = "01/01/2000",
+  statementsPageSizeAll = "1000",
   logoutUrl   = "https://portfolio.shareview.co.uk/7/Auth/Logoff.aspx",
   adfsUrl     = "https://www.equiniti.com/adfs/ls/",
   trustUrl    = "https://portfolio.shareview.co.uk/_trust/",
@@ -638,6 +642,10 @@ function isLoggedInPage(content)
   if content:find("holdingssummary", 1, true) and content:match("BaseHoldingSummaryUC1") then
     return true
   end
+  if content:find("ShareStatements.aspx", 1, true)
+      or content:find("DocumentSummaryUC1", 1, true) then
+    return true
+  end
   return false
 end
 
@@ -700,7 +708,8 @@ function ListAccounts(knownAccounts)
       portfolio     = true,
       currency      = "GBP",
       type          = AccountTypePortfolio,
-      bankCode      = "Shareview"
+      bankCode      = "Shareview",
+      attributes    = {"statements"}
     }
   }
 end
@@ -830,32 +839,312 @@ function parseHoldingRow(row)
   }
 end
 
-function EndSession()
-  local wasPersisted = session.persistedConnection == true
-  local storage = rawget(_G, "LocalStorage")
-  local accountKey = session.accountKey or ""
-  if wasPersisted then
-    persistShareviewSessionCookies()
-  elseif connection then
-    pcall(function() connection:get(CONSTANTS.logoutUrl) end)
+function parseShareviewStatementDate(dateStr)
+  if type(dateStr) ~= "string" then
+    return nil, nil
   end
-  session.pendingUsername = nil
-  session.pendingPassword = nil
-  session = { cookies = "", persistedConnection = false }
-  connection = nil
-  if storage == nil then
-    return
+  local day, month, year = trim(dateStr):match("^(%d%d)/(%d%d)/(%d%d%d%d)$")
+  if not day then
+    return nil, nil
   end
-  if not wasPersisted and accountKey ~= "" and type(storage.connectionsByAccount) == "table" then
-    storage.connectionsByAccount[accountKey] = nil
-    if storage.sessionAccountKey == accountKey then
-      storage.sessionCookies = nil
-      storage.sessionAccountKey = nil
+  day, month, year = tonumber(day), tonumber(month), tonumber(year)
+  if not day or not month or not year then
+    return nil, nil
+  end
+  local timestamp = os.time({year = year, month = month, day = day, hour = 12})
+  if not timestamp then
+    return nil, nil
+  end
+  local normalized = os.date("*t", timestamp)
+  if normalized.year ~= year or normalized.month ~= month or normalized.day ~= day then
+    return nil, nil
+  end
+  return string.format("%04d-%02d-%02d", year, month, day), timestamp
+end
+
+function shareviewStatementPdfUrl(docId)
+  if type(docId) ~= "string" or not docId:match("^%d+$") then
+    error("Shareview: Statement-Dokument-ID fehlt oder ist ungültig.")
+  end
+  return CONSTANTS.baseUrl .. CONSTANTS.statementPdfPath .. "?s=" .. docId
+end
+
+function isPdfResponse(response, _mimeType)
+  return type(response) == "string" and response:sub(1, 4) == "%PDF"
+end
+
+function parseShareviewDocuments(html)
+  local statements = {}
+  if type(html) ~= "string" or html == "" then
+    return statements
+  end
+  local seen = {}
+  for row in html:gmatch("<tr[^>]*summaryDataItemRow[^>]*>(.-)</tr>") do
+    local docId = row:match("[Vv]iewPDFdocuments%.aspx%?s=(%d+)")
+    if docId and not seen[docId] then
+      local cells = {}
+      for td in row:gmatch("<td[^>]*>(.-)</td>") do
+        cells[#cells + 1] = stripTags(td)
+      end
+      local company = cells[1] or ""
+      local description = cells[3] or ""
+      local dateStr = cells[4] or ""
+      if description == "" then
+        error("Shareview: Dokumentbeschreibung fehlt für ID " .. docId)
+      end
+      local periodEnd = parseShareviewStatementDate(dateStr)
+      if not periodEnd then
+        error("Shareview: Dokumentdatum fehlt oder ist ungültig: " .. tostring(dateStr))
+      end
+      seen[docId] = true
+      local name = description
+      if company ~= "" then
+        name = company .. " — " .. description
+      end
+      statements[#statements + 1] = {
+        id = docId,
+        type = "Statement",
+        name = name,
+        periodEnd = periodEnd,
+        generatedDate = periodEnd,
+        formats = "PDF"
+      }
     end
   end
-  if storage.connectionAccountKey == accountKey then
-    storage.connection = nil
-    storage.connectionAccountKey = nil
+  return statements
+end
+
+local function buildKnownIdentifierSet(knownIdentifiers)
+  local knownSet = {}
+  if type(knownIdentifiers) ~= "table" then
+    return knownSet
   end
+  for key, value in pairs(knownIdentifiers) do
+    if type(key) == "number" and type(value) == "string" then
+      knownSet[value] = true
+    elseif type(key) == "string" then
+      knownSet[key] = true
+    end
+  end
+  return knownSet
+end
+
+local function formatUkDate(timestamp)
+  return os.date("%d/%m/%Y", timestamp)
+end
+
+local function ensureShareviewStatementSession()
+  if connection then
+    return true
+  end
+  local storage = rawget(_G, "LocalStorage")
+  local accountKey = (session and session.accountKey) or ""
+  if storage and accountKey == "" then
+    accountKey = storage.connectionAccountKey or storage.sessionAccountKey or ""
+  end
+  restoreShareviewConnection(accountKey)
+  tryRestoreShareviewSessionCookies(accountKey)
+  return connection ~= nil
+end
+
+function extractShareviewFilterStartDate(html)
+  if type(html) ~= "string" then
+    return nil
+  end
+  return html:match(
+    'DateRangeFilterUC1_txtStartDate"[^>]*value="(%d%d/%d%d/%d%d%d%d)"'
+  ) or html:match(
+    'name="[^"]*txtStartDate"[^>]*value="(%d%d/%d%d/%d%d%d%d)"'
+  ) or html:match(
+    'value="(%d%d/%d%d/%d%d%d%d)"[^>]*name="[^"]*txtStartDate"'
+  )
+end
+
+local function applyShareviewStatementsHistoryFilter(htmlNode, formNode)
+  local endDate = formatUkDate(os.time())
+  htmlNode:xpath(
+    '//input[contains(@id, "DateRangeFilterUC1_txtStartDate") or contains(@name, "txtStartDate")]'
+  ):attr("value", CONSTANTS.statementsHistoryStart)
+  htmlNode:xpath(
+    '//input[contains(@id, "DateRangeFilterUC1_txtEndDate") or contains(@name, "txtEndDate")]'
+  ):attr("value", endDate)
+
+  local pageSize = htmlNode:xpath(
+    '//select[contains(@id, "drpPageSize") or contains(@name, "drpPageSize")]'
+  )
+  if pageSize and pageSize:length() > 0 then
+    pageSize:xpath("./option"):each(function(_, option)
+      option:attr("selected", "")
+    end)
+    pageSize:xpath(
+      './option[@value="' .. CONSTANTS.statementsPageSizeAll .. '"]'
+    ):attr("selected", "selected")
+    pageSize:attr("value", CONSTANTS.statementsPageSizeAll)
+  end
+
+  local statusAll = htmlNode:xpath(
+    '//input[contains(@id, "rbStatusAll") or (@name and contains(@name, "statusFilter") and @value="rbStatusAll")]'
+  )
+  if statusAll and statusAll:length() > 0 then
+    statusAll:attr("checked", "checked")
+  end
+
+  local filterBtn = htmlNode:xpath(
+    '//input[contains(@id, "DateRangeFilterUC1_btnFilter") or contains(@name, "btnFilter")]'
+  ):attr("name")
+  if not filterBtn or filterBtn == "" then
+    return nil, "Shareview: Statement-Filterbutton fehlt."
+  end
+  htmlNode:xpath('//input[@name="__EVENTTARGET"]'):attr("value", filterBtn)
+  return submitForm(formNode)
+end
+
+local function loadShareviewStatementsHtml()
+  local response = connection:get(CONSTANTS.statementsUrl)
+  if not response or response == "" then
+    return nil, "Shareview: Dokumentenseite konnte nicht geladen werden."
+  end
+  if not isLoggedInPage(response) then
+    return nil, "Shareview: Keine aktive Sitzung für Statements."
+  end
+
+  local html = HTML(response)
+  local form = html:xpath('//form[@name="aspnetForm"]')
+  if not form or form:length() == 0 then
+    return nil, "Shareview: Statement-Formular fehlt."
+  end
+
+  local filtered, submitErr = applyShareviewStatementsHistoryFilter(html, form)
+  if submitErr then
+    return nil, "Shareview: Statement-Filter fehlgeschlagen: " .. submitErr
+  end
+  if not filtered or filtered == "" or not isLoggedInPage(filtered) then
+    return nil, "Shareview: Statement-Filter lieferte keine gültige Dokumentenliste."
+  end
+
+  local startDate = extractShareviewFilterStartDate(filtered)
+  if startDate ~= CONSTANTS.statementsHistoryStart then
+    return nil, "Shareview: Historien-Filter wurde nicht übernommen (Start="
+      .. tostring(startDate) .. ")."
+  end
+
+  return filtered, nil
+end
+
+function GetAvailableStatements(account, _since, knownIdentifiers)
+  if not ensureShareviewStatementSession() then
+    return "Shareview: Keine aktive Sitzung für Statements."
+  end
+  if account and type(account.accountNumber) == "string"
+      and not matchesActiveShareviewAccount(account.accountNumber) then
+    return "Shareview: Statement-Abruf für unbekanntes Konto nicht möglich."
+  end
+
+  local html, err = loadShareviewStatementsHtml()
+  if err then
+    return err
+  end
+
+  local knownSet = buildKnownIdentifierSet(knownIdentifiers)
+  local available = {}
+  for _, statement in ipairs(parseShareviewDocuments(html)) do
+    if not knownSet[statement.id] then
+      available[#available + 1] = statement
+    end
+  end
+  return available
+end
+
+function GetStatement(account, statementId)
+  local docId = statementId
+  if type(statementId) == "table" then
+    docId = statementId.id or statementId.statementId
+  end
+  if type(docId) ~= "string" or not docId:match("^%d+$") then
+    return "Shareview: Statement-ID fehlt oder ist ungültig."
+  end
+  if not ensureShareviewStatementSession() then
+    return "Shareview: Keine aktive Sitzung für Statement-Download."
+  end
+  if account and type(account.accountNumber) == "string"
+      and not matchesActiveShareviewAccount(account.accountNumber) then
+    return "Shareview: Statement-Download für unbekanntes Konto nicht möglich."
+  end
+
+  local url = shareviewStatementPdfUrl(docId)
+  local response, _, mimeType = connection:request(
+    "GET",
+    url,
+    nil,
+    nil,
+    {
+      ["Accept"] = "application/pdf,application/octet-stream,*/*",
+      ["Accept-Language"] = "en-GB,en;q=0.9",
+      ["Referer"] = CONSTANTS.statementsUrl,
+      ["User-Agent"] = CONSTANTS.userAgent
+    }
+  )
+  if isPdfResponse(response, mimeType) then
+    return response
+  end
+  return "Shareview: Statement-Download lieferte kein PDF."
+end
+
+function FetchStatements(accounts, knownIdentifiers, _step, _credentials, _interactive)
+  if type(accounts) ~= "table" or not accounts[1] then
+    return "Shareview: Kein Konto für den Statement-Abruf übergeben."
+  end
+
+  local knownSet = buildKnownIdentifierSet(knownIdentifiers)
+  local available = GetAvailableStatements(accounts[1], nil, knownSet)
+  if type(available) ~= "table" then
+    return available
+  end
+
+  local statements = {}
+  for _, metadata in ipairs(available) do
+    if not knownSet[metadata.id] then
+      local pdf = GetStatement(accounts[1], metadata.id)
+      if type(pdf) ~= "string" or not isPdfResponse(pdf) then
+        return pdf or "Shareview: Statement-Download ohne PDF."
+      end
+      local filename = metadata.name:gsub("[^%w%-_ ]", "") .. ".pdf"
+      local year, month, day = metadata.periodEnd:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+      if not year then
+        return "Shareview: Statement-Datum fehlt für " .. tostring(metadata.id)
+      end
+      local creationDate = os.time({
+        year = tonumber(year),
+        month = tonumber(month),
+        day = tonumber(day),
+        hour = 12
+      })
+      statements[#statements + 1] = {
+        pdf = pdf,
+        identifier = metadata.id,
+        name = metadata.name,
+        filename = filename,
+        creationDate = creationDate,
+        timezone = "Europe/London",
+        account = accounts[1]
+      }
+    end
+  end
+
+  table.sort(statements, function(left, right)
+    return left.creationDate > right.creationDate
+  end)
+  return {statements = statements}
+end
+
+function EndSession()
+  -- MoneyMoney ruft GetAvailableStatements/GetStatement nach EndSession auf.
+  persistShareviewSessionCookies()
+  session.pendingUsername = nil
+  session.pendingPassword = nil
+  session.awaitingDob = nil
+  session.awaitingMfa = nil
+  session.mfaHtmlString = nil
+  session.holdingsHtmlString = nil
 end
 
