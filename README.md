@@ -2,7 +2,7 @@
 
 Shareview-Portfolio in MoneyMoney.
 
-Version: **1.06**
+Version: **1.07**
 Repository: https://github.com/rosch100/Shareview-MoneyMoney
 Gemeinsame Infos: https://github.com/rosch100/moneymoney-extensions
 
@@ -32,6 +32,18 @@ Mehrere Shareview-Logins: je einen Bankzugang mit eigenen Zugangsdaten anlegen.
 
 Neue Konten heißen nach dem Login-Namen. Bestehende Konten mit der früheren
 Nummer werden weiter aktualisiert — keine Neu-Anlage nötig.
+
+## Dokumente
+
+Die Extension stellt Dokumente über die Kontoauszugsfunktion von MoneyMoney
+bereit (*Konto → Kontoauszüge* bzw. Dokumentenabruf). Quelle ist *My documents*
+auf Shareview (`ShareStatements.aspx`): CSN-Statements, AGM-Notices und weitere
+PDFs.
+
+Der Abruf erweitert den Datumsfilter auf die volle Historie (ab 01/01/2000) und
+lädt alle Zeilen. Bereits in MoneyMoney vorhandene Dokumente werden anhand ihrer
+`identifier` (Shareview-Dokument-ID) übersprungen. Neue PDFs kommen von
+`ViewPDFdocuments.aspx?s=<id>`.
 
 ## Fehler & Ideen
 

@@ -666,5 +666,219 @@ do
   EndSession()
 end
 
+-- Statement documents (ShareStatements.aspx / ViewPDFdocuments.aspx)
+do
+  local periodEnd, ts = parseShareviewStatementDate("04/12/2026")
+  assertEq(periodEnd, "2026-12-04", "statementDate.iso")
+  assertEq(type(ts) == "number", true, "statementDate.timestamp")
+  assertEq(parseShareviewStatementDate("2026-12-04"), nil, "statementDate.rejectIso")
+  assertEq(parseShareviewStatementDate("32/01/2026"), nil, "statementDate.invalidDay")
+
+  assertEq(
+    shareviewStatementPdfUrl("221874656"),
+    "https://portfolio.shareview.co.uk/7/Portfolio/default/en/active/Pages/ViewPDFdocuments.aspx?s=221874656",
+    "statementPdfUrl")
+
+  local html = [[
+<table>
+<tr id="ctl00_DocumentSummaryUC1_repDocsSummaryList_ctl01_summaryDataItemRow" style="font-weight:bold">
+  <td>Aberdeen Group plc</td>
+  <td>
+    <a href="ViewPDFdocuments.aspx?s=221874656" target="_blank">
+      <img src="/7/eq/images/PDFIcon.png" alt="View statement">
+    </a>
+  </td>
+  <td><span>Q4 2026 CSN Statement</span></td>
+  <td><span>04/12/2026</span></td>
+  <td><span class="setRight">Unread</span></td>
+</tr>
+<tr id="ctl00_DocumentSummaryUC1_repDocsSummaryList_ctl04_summaryDataItemRow">
+  <td>Aberdeen Group plc</td>
+  <td>
+    <a href="ViewPDFdocuments.aspx?s=201715318" target="_blank">
+      <img src="/7/eq/images/PDFIcon.png" alt="View statement">
+    </a>
+  </td>
+  <td><span>Aberdeen Group plc - Notice of 2026 AGM</span></td>
+  <td><span>19/03/2026</span></td>
+  <td><span class="setRight">Unread</span></td>
+</tr>
+<tr id="ctl00_DocumentSummaryUC1_repDocsSummaryList_ctl05_summaryDataItemRow">
+  <td>Aberdeen Group plc</td>
+  <td>
+    <a href="ViewPDFdocuments.aspx?s=201315095" target="_blank">
+      <img src="/7/eq/images/PDFIcon.png" alt="View statement">
+    </a>
+  </td>
+  <td><span>Q1 2026 CSN Statement</span></td>
+  <td><span>13/03/2026</span></td>
+  <td><span class="setRight">Unread</span></td>
+</tr>
+</table>
+]]
+  local docs = parseShareviewDocuments(html)
+  assertEq(#docs, 3, "parseDocuments.countAllDocuments")
+  assertEq(docs[1].id, "221874656", "parseDocuments.first.id")
+  assertEq(docs[1].name, "Aberdeen Group plc — Q4 2026 CSN Statement", "parseDocuments.first.name")
+  assertEq(docs[1].periodEnd, "2026-12-04", "parseDocuments.first.periodEnd")
+  assertEq(docs[1].formats, "PDF", "parseDocuments.first.format")
+  assertEq(docs[2].id, "201715318", "parseDocuments.agm.id")
+  assertEq(
+    docs[2].name,
+    "Aberdeen Group plc — Aberdeen Group plc - Notice of 2026 AGM",
+    "parseDocuments.agm.name")
+  assertEq(docs[2].periodEnd, "2026-03-19", "parseDocuments.agm.periodEnd")
+  assertEq(docs[3].id, "201315095", "parseDocuments.third.id")
+  assertEq(docs[3].periodEnd, "2026-03-13", "parseDocuments.third.periodEnd")
+end
+
+-- ListAccounts exposes statements attribute; EndSession keeps session for statements
+do
+  local holdingsHtml = [[
+<html><body>
+  <div id="TotalIndicativeValue"><span>GBP|10.00||0|.|,|</span></div>
+  <h1>My Holdings Summary</h1>
+</body></html>
+]]
+  local function statementsPage(startDate)
+    return [[
+<html><body>
+  <h1>Your documents</h1>
+  <form name="aspnetForm" method="post" action="/7/Portfolio/default/en/active/Pages/ShareStatements.aspx">
+    <input name="__EVENTTARGET" value="" />
+    <input name="ctl00$SPWebPartManager1$g_x$DocumentSummaryUC1$DateRangeFilterUC1$txtStartDate" id="ctl00_SPWebPartManager1_g_x_DocumentSummaryUC1_DateRangeFilterUC1_txtStartDate" value="]] .. startDate .. [[" />
+    <input name="ctl00$SPWebPartManager1$g_x$DocumentSummaryUC1$DateRangeFilterUC1$txtEndDate" id="ctl00_SPWebPartManager1_g_x_DocumentSummaryUC1_DateRangeFilterUC1_txtEndDate" value="15/12/2026" />
+    <input name="ctl00$SPWebPartManager1$g_x$DocumentSummaryUC1$DateRangeFilterUC1$btnFilter" id="ctl00_SPWebPartManager1_g_x_DocumentSummaryUC1_DateRangeFilterUC1_btnFilter" type="submit" value="Go" />
+    <table>
+      <tr id="ctl00_DocumentSummaryUC1_repDocsSummaryList_ctl01_summaryDataItemRow">
+        <td>Aberdeen Group plc</td>
+        <td><a href="ViewPDFdocuments.aspx?s=221874656"><img alt="View statement"></a></td>
+        <td><span>Q4 2026 CSN Statement</span></td>
+        <td><span>04/12/2026</span></td>
+        <td><span>Unread</span></td>
+      </tr>
+      <tr id="ctl00_DocumentSummaryUC1_repDocsSummaryList_ctl02_summaryDataItemRow">
+        <td>Aberdeen Group plc</td>
+        <td><a href="ViewPDFdocuments.aspx?s=201715318"><img alt="View statement"></a></td>
+        <td><span>Aberdeen Group plc - Notice of 2026 AGM</span></td>
+        <td><span>19/03/2026</span></td>
+        <td><span>Unread</span></td>
+      </tr>
+      <tr id="ctl00_DocumentSummaryUC1_repDocsSummaryList_ctl03_summaryDataItemRow">
+        <td>Aberdeen Group plc</td>
+        <td><a href="ViewPDFdocuments.aspx?s=66060954"><img alt="View statement"></a></td>
+        <td><span>Q3 2021 CSN Statement</span></td>
+        <td><span>03/09/2021</span></td>
+        <td><span>Unread</span></td>
+      </tr>
+    </table>
+  </form>
+</body></html>
+]]
+  end
+  local defaultStatementsHtml = statementsPage("15/12/2025")
+  local historyStatementsHtml = statementsPage("01/01/2000")
+  local pdfBody = "%PDF-1.7 mock-statement"
+  local getCalls = 0
+  local mockConn = {
+    language = "",
+    useragent = "",
+    get = function(_, url)
+      getCalls = getCalls + 1
+      if type(url) == "string" and url:find("ShareStatements", 1, true) then
+        return defaultStatementsHtml
+      end
+      return holdingsHtml
+    end,
+    request = function(_, method, url)
+      if method == "GET" and type(url) == "string"
+          and url:find("ViewPDFdocuments.aspx?s=", 1, true) then
+        return pdfBody, 200, "application/pdf"
+      end
+      return historyStatementsHtml, 200, "text/html"
+    end,
+    getCookies = function() return "FedAuth=statement-session" end,
+  }
+  Connection = function() return mockConn end
+  HTML = function(content)
+    local self = {}
+    function self:xpath(_)
+      local node = {
+        length = function() return 1 end,
+        attr = function(_, name, value)
+          if value ~= nil then return node end
+          if name == "name" then
+            return "ctl00$SPWebPartManager1$g_x$DocumentSummaryUC1$DateRangeFilterUC1$btnFilter"
+          end
+          if name == "action" then
+            return "/7/Portfolio/default/en/active/Pages/ShareStatements.aspx"
+          end
+          return ""
+        end,
+        xpath = function()
+          return {
+            attr = function() return node end,
+            length = function() return 1 end,
+            each = function(_, fn)
+              fn(1, {attr = function() return node end})
+            end
+          }
+        end,
+        each = function(_, fn)
+          fn(1, {attr = function() return node end})
+        end,
+        submit = function()
+          return "POST",
+            "https://portfolio.shareview.co.uk/7/Portfolio/default/en/active/Pages/ShareStatements.aspx",
+            "",
+            "application/x-www-form-urlencoded",
+            {}
+        end
+      }
+      return node
+    end
+    return self
+  end
+  LocalStorage = {}
+  InitializeSession2(
+    ProtocolWebBanking,
+    "Shareview",
+    1,
+    {"statement-user", "password"},
+    true)
+  local accounts = ListAccounts({})
+  assertEq(accounts[1].attributes[1], "statements", "ListAccounts.statementsAttribute")
+  EndSession()
+  assertEq(
+    LocalStorage.connectionsByAccount["statement-user"].sessionCookies:match("FedAuth=") ~= nil,
+    true,
+    "EndSession.keepsFedAuth")
+
+  assertEq(
+    extractShareviewFilterStartDate(historyStatementsHtml),
+    "01/01/2000",
+    "extractShareviewFilterStartDate.history")
+
+  -- Bekanntes Q4-2026: AGM + altes Q3-2021 müssen noch kommen.
+  local recentSince = os.time({year = 2026, month = 1, day = 1, hour = 12})
+  local available = GetAvailableStatements(
+    accounts[1],
+    recentSince,
+    {["221874656"] = true})
+  assertEq(type(available), "table", "GetAvailableStatements.history.type")
+  assertEq(#available, 2, "GetAvailableStatements.history.onlyUnknown")
+  assertEq(available[1].id, "201715318", "GetAvailableStatements.history.agmId")
+  assertEq(available[2].id, "66060954", "GetAvailableStatements.history.oldId")
+  assertEq(available[2].periodEnd, "2021-09-03", "GetAvailableStatements.history.oldDate")
+
+  local fetched = FetchStatements(accounts, {["221874656"] = true})
+  assertEq(type(fetched), "table", "FetchStatements.type")
+  assertEq(#fetched.statements, 2, "FetchStatements.onlyUnknown")
+  assertEq(fetched.statements[1].identifier, "201715318", "FetchStatements.agmIdentifier")
+  assertEq(fetched.statements[2].identifier, "66060954", "FetchStatements.oldIdentifier")
+  assertEq(fetched.statements[1].pdf, pdfBody, "FetchStatements.pdf")
+  assertEq(getCalls >= 1, true, "GetAvailableStatements.loadedDocumentsPage")
+end
+
 print()
 print("ALL TESTS PASSED")
