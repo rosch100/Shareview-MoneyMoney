@@ -27,7 +27,7 @@ Entwicklungs-Plugins ohne gültige Signatur: MoneyMoney-**Beta**, Signaturprüfu
 
 Benutzername, Passwort und Geburtsdatum; bei Nachfrage den MFA-Code eingeben.
 Optional Cookie-Import (`COOKIE:…`) —
-[Hub — Cookie-Import](https://github.com/rosch100/moneymoney-extensions#cookie-import-beta-extensions).
+[Hub — Cookie-Import](https://github.com/rosch100/moneymoney-extensions#cookie-import).
 
 Mehrere Shareview-Logins: je einen Bankzugang mit eigenen Zugangsdaten anlegen.
 
