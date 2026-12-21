@@ -8,7 +8,10 @@ Gemeinsame Infos: https://github.com/rosch100/moneymoney-extensions
 
 ## Installation
 
-Datei (inkl. MoneyMoney Signatur, wie auf moneymoney-app.com):
+Website-Download (signiert, Version **1.05**):
+[moneymoney.app/extensions](https://moneymoney.app/extensions/)
+
+Aus diesem Repository (unsigniert, Version **1.07**, Signatur ausstehend):
 [Shareview.lua](https://raw.githubusercontent.com/rosch100/Shareview-MoneyMoney/main/Shareview.lua)
 
 Datei nach
